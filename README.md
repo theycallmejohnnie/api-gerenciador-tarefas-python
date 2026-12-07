@@ -47,10 +47,10 @@ O **Gerenciador de Tarefas** é uma API REST desenvolvida com o intuito de prati
 - Envio e validação de dados no corpo da requisição (**Request Body** em JSON) via schemas Pydantic;
 - Persistência real em banco de dados relacional **SQLite** utilizando o ORM **SQLAlchemy** (`tarefas.db`), garantindo integridade e durabilidade dos dados;
 - Localização e manipulação de tarefas pelo campo `nome_tarefa` (com suporte tanto a **Path Parameters** quanto a **Query Strings**);
-- Paginação completa de resultados com parâmetros `page` e `size` (ou `limit`), além de ordenação flexível aplicada antes de paginar via `order_by` (`nome`, `descricao` ou `id`);
+- Paginação completa de resultados com parâmetros `page` e `size` (ou `limit`), além de ordenação flexível aplicada via SQL antes de paginar através do `order_by` (`nome`, `descricao`, `id` ou `concluida`/`status`);
 - Camada de segurança com autenticação **HTTP Basic** (`HTTPBasic`) e verificação de credenciais em tempo constante com `secrets.compare_digest` para mitigar ataques de temporização (*timing attacks*);
 - Geração automática e segura de identificadores sequenciais únicos via chave primária autoincremental do banco de dados;
-- Respostas estruturadas e tratamento de erros customizados com **HTTPException** (ex: retornos `401 Unauthorized` e `404 Not Found`);
+- Respostas estruturadas e tratamento de erros customizados com **HTTPException** (ex: retornos `400 Bad Request`, `401 Unauthorized` e `404 Not Found`);
 - Gerenciamento de dependências e ambientes virtuais com **Poetry**.
 
 ---
@@ -58,12 +58,12 @@ O **Gerenciador de Tarefas** é uma API REST desenvolvida com o intuito de prati
 ## ✨ Funcionalidades
 
 - [x] **Criar tarefa**: cadastra uma nova tarefa a partir de um corpo JSON validado (`TarefaCreate`), persistindo o registro no banco de dados SQLite através do SQLAlchemy.
-- [x] **Listar tarefas com paginação e ordenação**: retorna as tarefas paginadas (`page` e `size`/`limit`), com suporte a ordenação por campos como nome, descrição ou ID (`order_by`), aplicada diretamente via queries SQL antes da paginação.
+- [x] **Listar tarefas com paginação e ordenação**: retorna as tarefas paginadas (`page` e `size`/`limit`), com suporte a ordenação por nome, descrição, ID ou status de conclusão (`order_by`), aplicada diretamente via queries SQL antes da paginação.
 - [x] **Autenticação HTTP Basic**: proteção de todas as rotas com autenticação segura via `HTTPBasic` e credenciais validadas criptograficamente.
 - [x] **Atualizar status**: busca a tarefa pelo seu nome (`nome_tarefa`) no banco de dados e atualiza seu status para concluída (`True`).
 - [x] **Remover tarefa**: localiza a tarefa pelo seu nome (`nome_tarefa`) no banco e realiza sua exclusão persistente.
 - [x] **Identificador único e seguro**: geração automática de IDs gerenciada pelo banco de dados (Primary Key Autoincrement), evitando repetições ou sobrescritas.
-- [x] **Validação e erros**: validação automática dos dados de entrada com Pydantic e lançamento de códigos de status semânticos (`401` para credenciais inválidas e `404` para tarefas não encontradas).
+- [x] **Validação e erros**: validação automática dos dados de entrada com Pydantic e lançamento de códigos de status semânticos (`400` para ordenação inválida, `401` para credenciais inválidas e `404` para tarefas não encontradas).
 
 ---
 
@@ -166,7 +166,7 @@ Certifique-se de ter instalado em sua máquina:
    ```
 
 4. **Acesse a API:**
-   O servidor estará ativo em: `http://127.0.0.1:8000`
+   O servidor estará ativo em: `http://127.0.0.1:8000` *(o banco de dados `tarefas.db` é criado automaticamente na inicialização caso ainda não exista).*
 
 ---
 
@@ -220,7 +220,7 @@ Certifique-se de ter instalado em sua máquina:
 - **Query Params:**
   - `page` (inteiro, opcional, default: `1`, mínimo: `1`) - Número da página desejada
   - `size` ou `limit` (inteiro, opcional, default: `10`, mínimo: `1`, máximo: `100`) - Quantidade de tarefas por página
-  - `order_by` (string, opcional) - Campo para ordenação: `'nome'`, `'descricao'` ou `'id'` (a ordenação é aplicada antes da paginação)
+  - `order_by` (string, opcional) - Campo para ordenação antes da paginação: `'nome'` (ou `'nome_tarefa'`), `'descricao'` (ou `'descricao_tarefa'`), `'id'` ou `'concluida'` (ou `'tarefa_concluida'` / `'status'`)
 
 **Exemplo de Requisição:**
 ```text
@@ -244,6 +244,8 @@ GET /tarefas?page=1&size=10&order_by=nome
   ]
 }
 ```
+
+*(Caso seja informado um campo inválido em `order_by`, retornará status `400 Bad Request` com `{"detail": "Campo de ordenação '<valor>' inválido. Escolha entre: 'nome', 'descricao' ou 'id'."}`).*
 
 ---
 

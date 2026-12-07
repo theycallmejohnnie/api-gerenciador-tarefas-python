@@ -9,6 +9,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/SQLAlchemy-D71F00?style=for-the-badge&logo=sqlalchemy&logoColor=white" alt="SQLAlchemy" />
+  <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite" />
   <img src="https://img.shields.io/badge/Pydantic-E92063?style=for-the-badge&logo=pydantic&logoColor=white" alt="Pydantic" />
   <img src="https://img.shields.io/badge/Poetry-60A5FA?style=for-the-badge&logo=poetry&logoColor=white" alt="Poetry" />
   <img src="https://img.shields.io/badge/Status-Em%20Desenvolvimento-yellow?style=for-the-badge" alt="Status" />
@@ -42,12 +44,12 @@ O **Gerenciador de Tarefas** é uma API REST desenvolvida com o intuito de prati
 - Criação e roteamento com **FastAPI** seguindo convenções e boas práticas **RESTful** (recursos no plural e verbos HTTP semânticos);
 - Modelagem, tipagem estática e validação de dados através do **Pydantic** (`BaseModel`);
 - Manipulação completa dos principais métodos HTTP (**POST**, **GET**, **PUT**, **DELETE**);
-- Envio e validação de dados no corpo da requisição (**Request Body** em JSON);
-- Armazenamento em memória baseado em lista de objetos Python tipados (`list[Tarefa]`), mantendo as instâncias de `Tarefa` sem conversão desnecessária em dicionários;
+- Envio e validação de dados no corpo da requisição (**Request Body** em JSON) via schemas Pydantic;
+- Persistência real em banco de dados relacional **SQLite** utilizando o ORM **SQLAlchemy** (`tarefas.db`), garantindo integridade e durabilidade dos dados;
 - Localização e manipulação de tarefas pelo campo `nome_tarefa` (com suporte tanto a **Path Parameters** quanto a **Query Strings**);
 - Paginação completa de resultados com parâmetros `page` e `size` (ou `limit`), além de ordenação flexível aplicada antes de paginar via `order_by` (`nome`, `descricao` ou `id`);
 - Camada de segurança com autenticação **HTTP Basic** (`HTTPBasic`) e verificação de credenciais em tempo constante com `secrets.compare_digest` para mitigar ataques de temporização (*timing attacks*);
-- Geração segura de identificadores sequenciais únicos via contador incremental, prevenindo colisões ou sobrescrita de dados após exclusões;
+- Geração automática e segura de identificadores sequenciais únicos via chave primária autoincremental do banco de dados;
 - Respostas estruturadas e tratamento de erros customizados com **HTTPException** (ex: retornos `401 Unauthorized` e `404 Not Found`);
 - Gerenciamento de dependências e ambientes virtuais com **Poetry**.
 
@@ -55,26 +57,45 @@ O **Gerenciador de Tarefas** é uma API REST desenvolvida com o intuito de prati
 
 ## ✨ Funcionalidades
 
-- [x] **Criar tarefa**: cadastra uma nova tarefa a partir de um corpo JSON validado (`nome_tarefa`, `descricao_tarefa` e `tarefa_concluida` com default `False`), armazenando a instância de `Tarefa` diretamente em uma lista em memória.
-- [x] **Listar tarefas com paginação e ordenação**: retorna as tarefas paginadas (`page` e `size`/`limit`), com suporte a ordenação por campos como nome, descrição ou ID (`order_by`), aplicada antes da paginação.
+- [x] **Criar tarefa**: cadastra uma nova tarefa a partir de um corpo JSON validado (`TarefaCreate`), persistindo o registro no banco de dados SQLite através do SQLAlchemy.
+- [x] **Listar tarefas com paginação e ordenação**: retorna as tarefas paginadas (`page` e `size`/`limit`), com suporte a ordenação por campos como nome, descrição ou ID (`order_by`), aplicada diretamente via queries SQL antes da paginação.
 - [x] **Autenticação HTTP Basic**: proteção de todas as rotas com autenticação segura via `HTTPBasic` e credenciais validadas criptograficamente.
-- [x] **Atualizar status**: busca a tarefa pelo seu nome (`nome_tarefa`) e atualiza seu status para concluída (`True`).
-- [x] **Remover tarefa**: localiza a tarefa pelo seu nome (`nome_tarefa`) e realiza sua exclusão da lista.
-- [x] **Identificador único e seguro**: geração incremental de IDs atribuídos diretamente a cada objeto `Tarefa`, evitando repetições ou sobrescritas após exclusões.
+- [x] **Atualizar status**: busca a tarefa pelo seu nome (`nome_tarefa`) no banco de dados e atualiza seu status para concluída (`True`).
+- [x] **Remover tarefa**: localiza a tarefa pelo seu nome (`nome_tarefa`) no banco e realiza sua exclusão persistente.
+- [x] **Identificador único e seguro**: geração automática de IDs gerenciada pelo banco de dados (Primary Key Autoincrement), evitando repetições ou sobrescritas.
 - [x] **Validação e erros**: validação automática dos dados de entrada com Pydantic e lançamento de códigos de status semânticos (`401` para credenciais inválidas e `404` para tarefas não encontradas).
 
 ---
 
 ## 📐 Modelo de Dados (Schema)
 
-A entidade principal da aplicação é modelada através do Pydantic:
+A aplicação separa a camada de banco de dados (ORM) da camada de validação e serialização da API (Pydantic):
 
+### Modelo do Banco de Dados (SQLAlchemy)
 ```python
-class Tarefa(BaseModel):
-    id: Optional[int] = None
+class Tarefa(Base):
+    __tablename__ = "tarefas"
+
+    id = Column(Integer, primary_key=True, index=True)
+    nome_tarefa = Column(String, index=True)
+    descricao_tarefa = Column(String)
+    tarefa_concluida = Column(Boolean, default=False)
+```
+
+### Schemas da API (Pydantic)
+```python
+class TarefaCreate(BaseModel):
     nome_tarefa: str
     descricao_tarefa: str
     tarefa_concluida: bool = False
+
+class TarefaResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    nome_tarefa: str
+    descricao_tarefa: str
+    tarefa_concluida: bool
 ```
 
 | Campo | Tipo | Obrigatório | Descrição |
@@ -110,6 +131,8 @@ Todas as rotas da API são protegidas por autenticação **HTTP Basic**. É nece
 
 - [Python](https://www.python.org/) (versão 3.14+)
 - [FastAPI](https://fastapi.tiangolo.com/) - Framework web de alta performance
+- [SQLAlchemy](https://www.sqlalchemy.org/) - ORM para mapeamento objeto-relacional
+- [SQLite](https://www.sqlite.org/) - Banco de dados relacional leve e embutido
 - [Pydantic](https://docs.pydantic.dev/) - Validação de dados e definições de esquemas
 - [Uvicorn](https://www.uvicorn.org/) - Servidor ASGI ultrarrápido
 - [Poetry](https://python-poetry.org/) - Gerenciador de dependências e empacotamento

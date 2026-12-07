@@ -1,15 +1,48 @@
 from fastapi import FastAPI, HTTPException, Depends, status, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Optional
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 import secrets
 import math
 
-class Tarefa(BaseModel):
-    id: Optional[int] = None
+from sqlalchemy import create_engine, Column, Integer, String, Boolean  # type: ignore[import-not-found]
+from sqlalchemy.orm import Session, declarative_base, sessionmaker  # type: ignore[import-not-found]
+
+DATABASE_URL = "sqlite:///./tarefas.db"
+
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+class Tarefa(Base):
+    __tablename__ = "tarefas"
+
+    id = Column(Integer, primary_key=True, index=True)
+    nome_tarefa = Column(String, index=True)
+    descricao_tarefa = Column(String)
+    tarefa_concluida = Column(Boolean, default=False)
+
+Base.metadata.create_all(bind=engine)
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+class TarefaCreate(BaseModel):
     nome_tarefa: str
     descricao_tarefa: str
     tarefa_concluida: bool = False
+
+class TarefaResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    nome_tarefa: str
+    descricao_tarefa: str
+    tarefa_concluida: bool
 
 app = FastAPI()
 security = HTTPBasic()
@@ -26,16 +59,25 @@ def verificar_usuario(credentials: HTTPBasicCredentials = Depends(security)):
         )
     return credentials.username
 
-lista_tarefas: list[Tarefa] = []
-id_contador = 0
-
 @app.post("/tarefas")
-def post_tarefas(tarefa: Tarefa, usuario: str = Depends(verificar_usuario)):
-    global id_contador
-    id_contador += 1
-    tarefa.id = id_contador
-    lista_tarefas.append(tarefa)
-    return {"message": "Tarefa adicionada com sucesso!", "id": id_contador, "tarefa": tarefa}
+def post_tarefas(
+    tarefa: TarefaCreate,
+    db: Session = Depends(get_db),
+    usuario: str = Depends(verificar_usuario)
+):
+    nova_tarefa = Tarefa(
+        nome_tarefa=tarefa.nome_tarefa,
+        descricao_tarefa=tarefa.descricao_tarefa,
+        tarefa_concluida=tarefa.tarefa_concluida,
+    )
+    db.add(nova_tarefa)
+    db.commit()
+    db.refresh(nova_tarefa)
+    return {
+        "message": "Tarefa adicionada com sucesso!",
+        "id": nova_tarefa.id,
+        "tarefa": TarefaResponse.model_validate(nova_tarefa),
+    }
 
 @app.get("/tarefas")
 def get_tarefas(
@@ -43,55 +85,66 @@ def get_tarefas(
     size: int = Query(default=10, ge=1, le=100, description="Quantidade de tarefas por página"),
     limit: Optional[int] = Query(default=None, ge=1, le=100, description="Alias para size"),
     order_by: Optional[str] = Query(default=None, description="Campo para ordenação ('nome', 'descricao', 'id')"),
+    db: Session = Depends(get_db),
     usuario: str = Depends(verificar_usuario)
 ):
-    # Aplica a ordenação antes da paginação
+    query = db.query(Tarefa)
+
     if order_by:
         campo = order_by.lower()
         if campo in ("nome", "nome_tarefa"):
-            tarefas_ordenadas = sorted(lista_tarefas, key=lambda x: x.nome_tarefa.lower())
+            query = query.order_by(Tarefa.nome_tarefa.asc())
         elif campo in ("descricao", "descricao_tarefa"):
-            tarefas_ordenadas = sorted(lista_tarefas, key=lambda x: x.descricao_tarefa.lower())
+            query = query.order_by(Tarefa.descricao_tarefa.asc())
         elif campo == "id":
-            tarefas_ordenadas = sorted(lista_tarefas, key=lambda x: x.id or 0)
+            query = query.order_by(Tarefa.id.asc())
         elif campo in ("concluida", "tarefa_concluida", "status"):
-            tarefas_ordenadas = sorted(lista_tarefas, key=lambda x: x.tarefa_concluida)
+            query = query.order_by(Tarefa.tarefa_concluida.asc())
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Campo de ordenação '{order_by}' inválido. Escolha entre: 'nome', 'descricao' ou 'id'."
             )
-    else:
-        tarefas_ordenadas = lista_tarefas
 
+    total_tarefas = query.count()
     limite = limit if limit is not None else size
-    total_tarefas = len(tarefas_ordenadas)
     total_paginas = math.ceil(total_tarefas / limite) if total_tarefas > 0 else 1
     start = (page - 1) * limite
-    end = start + limite
+    tarefas_paginadas = query.offset(start).limit(limite).all()
 
     return {
         "pagina_atual": page,
         "itens_por_pagina": limite,
         "total_tarefas": total_tarefas,
         "total_paginas": total_paginas,
-        "Lista de tarefas": tarefas_ordenadas[start:end],
+        "Lista de tarefas": [TarefaResponse.model_validate(t) for t in tarefas_paginadas],
     }
 
 @app.put("/tarefas/{nome_tarefa}")
 @app.put("/tarefas")
-def put_tarefas(nome_tarefa: str, usuario: str = Depends(verificar_usuario)):
-    for tarefa in lista_tarefas:
-        if tarefa.nome_tarefa == nome_tarefa:
-            tarefa.tarefa_concluida = True
-            return {"message": "Tarefa atualizada com sucesso!", "tarefa": tarefa}
-    raise HTTPException(status_code=404, detail="Tarefa não encontrada na lista")
+def put_tarefas(
+    nome_tarefa: str,
+    db: Session = Depends(get_db),
+    usuario: str = Depends(verificar_usuario)
+):
+    tarefa_db = db.query(Tarefa).filter(Tarefa.nome_tarefa == nome_tarefa).first()
+    if not tarefa_db:
+        raise HTTPException(status_code=404, detail="Tarefa não encontrada na lista")
+    tarefa_db.tarefa_concluida = True
+    db.commit()
+    db.refresh(tarefa_db)
+    return {"message": "Tarefa atualizada com sucesso!", "tarefa": TarefaResponse.model_validate(tarefa_db)}
 
 @app.delete("/tarefas/{nome_tarefa}")
 @app.delete("/tarefas")
-def delete_tarefas(nome_tarefa: str, usuario: str = Depends(verificar_usuario)):
-    for i, tarefa in enumerate(lista_tarefas):
-        if tarefa.nome_tarefa == nome_tarefa:
-            del lista_tarefas[i]
-            return {"message": "Tarefa removida com sucesso!"}
-    raise HTTPException(status_code=404, detail="Tarefa não encontrada na lista")
+def delete_tarefas(
+    nome_tarefa: str,
+    db: Session = Depends(get_db),
+    usuario: str = Depends(verificar_usuario)
+):
+    tarefa_db = db.query(Tarefa).filter(Tarefa.nome_tarefa == nome_tarefa).first()
+    if not tarefa_db:
+        raise HTTPException(status_code=404, detail="Tarefa não encontrada na lista")
+    db.delete(tarefa_db)
+    db.commit()
+    return {"message": "Tarefa removida com sucesso!"}
